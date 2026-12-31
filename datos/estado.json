@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "started": "2026-12-31T21:46:19.535611+00:00",
+  "cash": 200.0,
+  "position": null,
+  "trades": [],
+  "quotes": [
+    {
+      "last": 989600.0,
+      "bid": 989050.0,
+      "ask": 989530.0,
+      "high": 1032420.0,
+      "low": 973210.0,
+      "volume": 19.41552494,
+      "time": "2026-12-31T21:46:19+00:00"
+    }
+  ],
+  "finished": false,
+  "reason": "Calentamiento: falta historial propio de 24 h"
+}
