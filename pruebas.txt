@@ -1,0 +1,31 @@
+test_breakout_and_gap (test_paper_bot.TestPaper.test_breakout_and_gap) ... ok
+test_buy_limit_and_reserve (test_paper_bot.TestPaper.test_buy_limit_and_reserve) ... ok
+test_expiry (test_paper_bot.TestPaper.test_expiry) ... ok
+test_no_new_late (test_paper_bot.TestPaper.test_no_new_late) ... ok
+test_persistence (test_paper_bot.TestPaper.test_persistence) ... ok
+test_quote_validation (test_paper_bot.TestPaper.test_quote_validation) ... ok
+test_stop_gap_and_pause (test_paper_bot.TestPaper.test_stop_gap_and_pause) ... ok
+test_target (test_paper_bot.TestPaper.test_target) ... ok
+test_warmup (test_paper_bot.TestPaper.test_warmup) ... ok
+
+----------------------------------------------------------------------
+Ran 9 tests in 0.010s
+
+OK
+# BTC/MXN — SIMULACIÓN (no dinero real)
+
+- Fecha de cotización UTC: 2026-12-30T00:00:00+00:00
+- Último BTC: MXN 1,000,000.00
+- Efectivo virtual: MXN 200.00
+- BTC virtual (valor neto de salida): MXN 0.00
+- Patrimonio estimado: MXN 200.00
+- Resultado total estimado: MXN +0.00
+- Resultado realizado: MXN +0.00
+- Comisiones virtuales acumuladas: MXN 0.00
+- Estado: Calentamiento: falta historial propio de 24 h
+- Prueba terminada: No
+- Muestras: 1; órdenes simuladas: 0
+
+Fuente: API pública de Bitso. Evaluación discreta; sin garantía de ejecución o rendimiento.
+
+Verificación en el entorno de desarrollo: 9 pruebas unitarias aprobadas. La consulta pública real recibió HTTP 403; la conectividad desde GitHub Actions sigue pendiente de verificar.
