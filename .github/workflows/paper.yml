@@ -1,0 +1,34 @@
+name: Paper trading BTC MXN
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '7,22,37,52 * * * *'
+permissions:
+  contents: write
+concurrency:
+  group: paper-btc-mxn
+  cancel-in-progress: false
+jobs:
+  sample:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+      - name: Pruebas
+        run: python3 -m unittest -v
+      - name: Consultar y simular
+        run: python3 paper_bot.py
+      - name: Guardar bitacora virtual
+        run: |
+          git config user.name "paper-bot"
+          git config user.email "paper-bot@users.noreply.github.com"
+          if [ -d datos ]; then
+            git add datos/
+            if ! git diff --cached --quiet; then
+              git commit -m "Actualiza simulacion BTC/MXN"
+              git push
+            fi
+            if [ -f datos/resumen.md ]; then cat datos/resumen.md >> "$GITHUB_STEP_SUMMARY"; fi
+          fi
