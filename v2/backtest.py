@@ -30,7 +30,11 @@ def read_csv(raw):
             t=int(float(r["unix"]))
             if t>10**12: t//=1000
         else:
-            d=datetime.fromisoformat(r["date"].replace("Z","+00:00"))
+            date=r["date"]
+            try:
+                d=datetime.fromisoformat(date.replace("Z","+00:00"))
+            except ValueError:
+                d=datetime.strptime(date,"%Y-%m-%d %I-%p")
             t=int((d if d.tzinfo else d.replace(tzinfo=timezone.utc)).timestamp())
         vol=next((r[k] for k in ("volume btc","volumefrom","volume") if k in r),None)
         if vol is None: raise ValueError("Falta volumen BTC")

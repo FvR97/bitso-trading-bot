@@ -10,6 +10,9 @@ class TestV2(unittest.TestCase):
         raw=b'https://example.org\nunix,symbol,open,high,low,close,Volume BTC\n3600,BTC/MXN,2,3,1,2,5\n0,BTC/MXN,2,3,1,2,6\n'
         self.assertEqual([b.t for b in read_csv(raw)],[0,3600])
         with self.assertRaises(ValueError): read_csv(raw.replace(b'BTC/MXN',b'BTC/USD'))
+    def test_legacy_hour_format(self):
+        raw=b'date,symbol,open,high,low,close,Volume BTC\n2020-11-20 07-AM,BTC/MXN,2,3,1,2,5\n2020-11-20 07-PM,BTC/MXN,2,3,1,2,5\n'
+        self.assertEqual([b.t for b in read_csv(raw)],[int(datetime(2020,11,20,h,tzinfo=timezone.utc).timestamp()) for h in (7,19)])
     def test_no_signal(self):
         b=series()
         x=run(b,[False]*len(b),0,len(b))
