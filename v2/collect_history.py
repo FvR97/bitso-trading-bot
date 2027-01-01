@@ -220,7 +220,7 @@ def write_outputs(state, root, upper, pages, error):
     return ready
 
 
-def parse_ohlc(payload, start, end):
+def parse_ohlc(payload, start, end, complete=True):
     """Validate native candles for UTC [start,end); never fill missing hours."""
     if not isinstance(payload, list):
         raise ValueError("OHLC: payload no es una lista")
@@ -252,7 +252,7 @@ def parse_ohlc(payload, start, end):
             raise ValueError("OHLC: timestamp duplicado")
         result[key] = [format(x, "f") for x in values]
     expected = {str(t) for t in range(start,end,HOUR)}
-    if set(result) != expected:
+    if complete and set(result) != expected:
         raise ValueError(f"OHLC: cobertura incompleta ({len(result)}/{len(expected)} horas)")
     return result
 
@@ -260,7 +260,7 @@ def parse_ohlc(payload, start, end):
 class PublicOHLC:
     def __init__(self):
         self.last = None
-    def __call__(self,start,end):
+    def request(self,start,end):
         if self.last is not None:
             time.sleep(max(0,2.1-(time.monotonic()-self.last)))
         url = OHLC_URL + "?" + urllib.parse.urlencode({
@@ -274,7 +274,21 @@ class PublicOHLC:
         obj = json.loads(raw)
         if obj.get("success") is not True:
             raise ValueError("OHLC: API no confirmó éxito")
-        return parse_ohlc(obj["payload"],start,end)
+        return parse_ohlc(obj["payload"],start,end,complete=False)
+
+    def __call__(self,start,end):
+        result = self.request(start,end)
+        missing = sorted(set(range(start,end,HOUR)) - {int(k) for k in result})
+        if len(missing)>10:
+            raise ValueError(f"OHLC: demasiadas horas faltantes ({len(missing)}); primera {iso(missing[0])}")
+        for t in missing:
+            # Overlap both neighbors to tolerate boundary inclusion differences.
+            retry = self.request(t-HOUR,t+HOUR)
+            key = str(t)
+            if key not in retry:
+                raise ValueError(f"OHLC: hueco confirmado por segunda consulta: {iso(t)}")
+            result[key] = retry[key]
+        return result
 
 
 def direct_state(upper):
