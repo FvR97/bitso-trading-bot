@@ -7,6 +7,7 @@ from pathlib import Path
 URL = "https://www.cryptodatadownload.com/cdd/Bitso_BTCMXN_1h.csv"
 INITIAL, LIMIT, RESERVE = 200., 100., 100.
 HOUR = 3600
+WARMUP, MAX_HOLD, MAX_GAPS = 200, 168, 24
 @dataclass(frozen=True)
 class Bar:
     t: int
@@ -45,7 +46,7 @@ def read_csv(raw):
         result[t]=b
     return [result[t] for t in sorted(result)]
 
-def window(bars, end=None, days=365):
+def window(bars, end=None, days=365, allow_gaps=False):
     now=int(datetime.now(timezone.utc).timestamp())
     end=int(end.timestamp())//HOUR*HOUR if end else now//HOUR*HOUR
     if end>now: raise ValueError("Fecha final futura")
@@ -53,9 +54,44 @@ def window(bars, end=None, days=365):
     # 200 hourly bars warm up indicators, never traded.
     selected=[b for b in bars if start-200*HOUR<=b.t<end]
     expected=days*24+200
-    if len(selected)!=expected or selected[0].t!=start-200*HOUR or selected[-1].t!=end-HOUR or any(b.t-a.t!=HOUR for a,b in zip(selected,selected[1:])):
-        raise ValueError("Historial incompleto o desactualizado para ventana solicitada; no se rellenan huecos. Usa --end solo para una fecha histórica explícita.")
-    return selected,200
+    if not selected or selected[0].t!=start-200*HOUR or selected[-1].t!=end-HOUR:
+        raise ValueError("Historial incompleto en los extremos de la ventana")
+    missing=expected-len(selected)
+    if missing<0 or any(b.t<=a.t or (b.t-a.t)%HOUR for a,b in zip(selected,selected[1:])):
+        raise ValueError("Historial desordenado o fuera de la rejilla horaria")
+    if missing and (not allow_gaps or missing>MAX_GAPS or missing/expected>.005):
+        raise ValueError("Historial incompleto: excede tolerancia autorizada; no se rellenan huecos")
+    trade_start=next(i for i,b in enumerate(selected) if b.t>=start)
+    return selected,trade_start
+
+def contiguous_segments(bars):
+    """Each interval has real consecutive hourly observations only."""
+    left=0
+    for i in range(1,len(bars)):
+        if bars[i].t-bars[i-1].t!=HOUR:
+            yield left,i
+            left=i
+    if bars: yield left,len(bars)
+
+def entry_mask(bars):
+    """Exclude potential entries whose 168h maximum life intersects a known gap."""
+    allowed=[True]*len(bars)
+    for a,b in contiguous_segments(bars):
+        if a:
+            for i in range(a,min(b,a+WARMUP+1)): allowed[i]=False
+        if b<len(bars):
+            for i in range(max(a,b-MAX_HOLD),b): allowed[i]=False
+    return allowed
+
+def coverage(bars,start):
+    expected=(bars[-1].t-bars[0].t)//HOUR+1
+    gaps=[iso(t) for a,b in zip(bars,bars[1:]) for t in range(a.t+HOUR,b.t,HOUR)]
+    mask=entry_mask(bars)
+    excluded=sum(not x for x in mask[start:])
+    return dict(expected_hours=expected,observed_hours=len(bars),missing_hours_utc=gaps,
+                coverage_pct=round(100*len(bars)/expected,4),excluded_entry_hours=excluded,
+                contiguous_segments=sum(1 for _ in contiguous_segments(bars)),
+                gap_policy="Sin precios sintéticos; indicadores reiniciados y 200h de calentamiento; entradas bloqueadas 168h antes de cada hueco.")
 
 def ema(xs,n):
     y=xs[0]; a=2/(n+1); out=[]
@@ -74,7 +110,7 @@ def rsis(xs,n=14):
         out[i]=50 if g==l==0 else 100 if l==0 else 100-100/(1+g/l)
     return out
 
-def signals(bars):
+def signals_segment(bars):
     c=[b.c for b in bars]; e20=ema(c,20); e50=ema(c,50); e200=ema(c,200); r=rsis(c)
     s={k:[False]*len(bars) for k in ("ruptura","rebote_rsi","cruce_ema")}
     for i in range(200,len(bars)):
@@ -85,13 +121,23 @@ def signals(bars):
         s["cruce_ema"][i]=e20[i-1]<=e50[i-1] and e20[i]>e50[i] and b.c>e200[i]
     return s
 
+def signals(bars):
+    result={k:[False]*len(bars) for k in ("ruptura","rebote_rsi","cruce_ema")}
+    for a,b in contiguous_segments(bars):
+        segment=signals_segment(bars[a:b])
+        for k in result: result[k][a:b]=segment[k]
+    return result
+
 def run(bars, signal, start, end, target=.08, stop=.03, fee=.0078, friction=.0015):
     if not (0<stop<1 and target>0 and 0<=fee<1 and 0<=friction<1): raise ValueError("Costes o umbrales inválidos")
     cash=INITIAL; pos=None; trades=[]; curve=[INITIAL]; fees=0.; peak=INITIAL; dd=0.
+    allowed=entry_mask(bars)
     for i in range(start,end):
         b=bars[i]; exited=False
+        if i and b.t-bars[i-1].t!=HOUR and pos:
+            raise ValueError("Posición cruzó un hueco; simulación inválida")
         # execution happens at next open, never at signal candle close
-        if pos is None and i>start and signal[i-1] and end-i>=48:
+        if pos is None and i>start and allowed[i] and bars[i].t-bars[i-1].t==HOUR and signal[i-1] and end-i>=48:
             budget=min(LIMIT,max(0.,cash-RESERVE))
             if budget>=10:
                 entry=b.o*(1+friction); qty=math.floor(budget/(1+fee)/entry*1e8)/1e8
@@ -104,7 +150,7 @@ def run(bars, signal, start, end, target=.08, stop=.03, fee=.0078, friction=.001
             # gap stop uses the lower opening price; if both touched, stop wins.
             raw=None; reason=None
             if b.o<=st: raw,reason=b.o,"gap_stop"
-            elif i-j>=168: raw,reason=b.o,"plazo"
+            elif (b.t-bars[j].t)//HOUR>=MAX_HOLD: raw,reason=b.o,"plazo"
             elif b.l<=st: raw,reason=st,"stop"
             elif b.h>=tp: raw,reason=tp,"objetivo"
             elif i==end-1: raw,reason=b.c,"fin_periodo"
@@ -122,7 +168,8 @@ def run(bars, signal, start, end, target=.08, stop=.03, fee=.0078, friction=.001
 def iso(t): return datetime.fromtimestamp(t,timezone.utc).isoformat()
 
 def evaluate(bars,start,fee,friction):
-    split=start+int((len(bars)-start)*.7); sig=signals(bars)
+    boundary=bars[start].t+int(((bars[-1].t+HOUR-bars[start].t)//HOUR)*.7)*HOUR
+    split=next(i for i,b in enumerate(bars) if b.t>=boundary); sig=signals(bars)
     # Fixed grid, select ONLY on training. Validation reported for all but no reselection.
     candidates=[]
     for name,s in sig.items():
@@ -148,6 +195,7 @@ def main():
     p.add_argument("--fee",type=float,default=.0078)
     p.add_argument("--friction",type=float,default=.0015)
     p.add_argument("--out",type=Path,default=Path("resultados_v2"))
+    p.add_argument("--allow-gaps",action="store_true",help="Máximo 24 horas y 0.5% ausentes; no interpolar ni operar alrededor de huecos")
     a=p.parse_args()
     if a.days<120: p.error("Mínimo 120 días")
     raw=a.csv.read_bytes() if a.csv else urllib.request.urlopen(urllib.request.Request(URL,headers={"User-Agent":"PaperBacktest/2.0"}),timeout=60).read(30_000_001)
@@ -161,10 +209,11 @@ def main():
         latest=max((b.t+HOUR for b in all_bars if b.t+HOUR<=current),default=0)
         if current-latest>7*24*HOUR: raise ValueError("Historial público desactualizado más de siete días; especifica --end si deseas evaluar un periodo histórico")
         end=datetime.fromtimestamp(latest,timezone.utc)
-    bars,start=window(all_bars,end,a.days)
+    bars,start=window(all_bars,end,a.days,a.allow_gaps)
+    cov=coverage(bars,start)
     rows,choice,split=evaluate(bars,start,a.fee,a.friction)
     a.out.mkdir(parents=True,exist_ok=True)
-    meta=dict(source=str(a.csv) if a.csv else URL,sha256=hashlib.sha256(raw).hexdigest(),train_start=iso(bars[start].t),validation_start=iso(bars[split].t),end_exclusive=iso(bars[-1].t+HOUR),fee=a.fee,friction=a.friction,choice=choice,results=rows)
+    meta=dict(source=str(a.csv) if a.csv else URL,sha256=hashlib.sha256(raw).hexdigest(),train_start=iso(bars[start].t),validation_start=iso(bars[split].t),end_exclusive=iso(bars[-1].t+HOUR),fee=a.fee,friction=a.friction,choice=choice,coverage=cov,results=rows)
     (a.out/"resultados.json").write_text(json.dumps(meta,indent=2,allow_nan=False),encoding="utf8")
     cols=["strategy","target","stop","selected","period","net_mxn","return_pct","trades","win_pct","fees_mxn","max_drawdown_pct","profit_factor"]
     with (a.out/"comparativa.csv").open("w",newline="",encoding="utf8") as f:
@@ -173,6 +222,10 @@ def main():
             for period in ("train","validation","stress"):
                 w.writerow({**{k:row[k] for k in cols[:4]},"period":period,**{k:row[period][k] for k in cols[5:]}})
     lines=["# BTC/MXN V2: backtest (simulación)", "",f"Fuente: {meta['source']}",f"Entrenamiento: {meta['train_start']} a {meta['validation_start']} (exclusivo)",f"Validación hasta {meta['end_exclusive']} (exclusivo)",f"Comisión por lado: {a.fee:.2%}; fricción por lado: {a.friction:.2%}.",f"Selección SOLO entrenamiento: {choice or 'Ningún candidato elegible'}", "", "| Estrategia | TP/SL | Entren. MXN | Valid. MXN | Ops valid. | DD valid. | Estrés MXN |","|---|---:|---:|---:|---:|---:|---:|"]
+    lines[7:7]=[f"Cobertura: {cov['observed_hours']}/{cov['expected_hours']} horas ({cov['coverage_pct']}%).",
+        f"Horas sin datos (UTC): {', '.join(cov['missing_hours_utc']) or 'ninguna'}.",
+        f"Entradas excluidas por seguridad: {cov['excluded_entry_hours']} horas; segmentos: {cov['contiguous_segments']}.",
+        cov["gap_policy"], "La selección de intervalos usa disponibilidad histórica, no precios futuros; puede sesgar la muestra.", ""]
     for r in rows:
         v=r["validation"]; lines.append(f"| {r['strategy']}{' ★' if r['selected'] else ''} | {r['target']:.0%}/{r['stop']:.0%} | {r['train']['net_mxn']:+.2f} | {v['net_mxn']:+.2f} | {v['trades']} | {v['max_drawdown_pct']:.2f}% | {r['stress']['net_mxn']:+.2f} |")
     chosen=next((r for r in rows if r["selected"]),None)
