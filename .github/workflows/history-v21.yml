@@ -1,0 +1,72 @@
+name: Historico BTC MXN V2.1
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 * * * *'
+permissions:
+  contents: write
+concurrency:
+  group: bitso-v21-history
+  cancel-in-progress: false
+jobs:
+  history:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Pruebas V2 y V2.1
+        working-directory: v2
+        run: python3 -m unittest -v
+      - name: Recuperar y actualizar velas públicas
+        working-directory: v2
+        run: python3 collect_history.py --pages 100
+      - name: Guardar datos y checkpoint
+        run: |
+          git config user.name "paper-bot"
+          git config user.email "paper-bot@users.noreply.github.com"
+          git add v2/historico/state.json v2/historico/status.json v2/historico/resumen.md
+          git add -f v2/historico/BTCMXN_1h.csv
+          if ! git diff --cached --quiet; then
+            git commit -m "Actualiza historico publico BTC/MXN V2.1"
+            for attempt in 1 2 3; do
+              if git pull --rebase origin main && git push origin HEAD:main; then
+                exit 0
+              fi
+              if test -d .git/rebase-merge || test -d .git/rebase-apply; then
+                git rebase --abort
+                exit 1
+              fi
+              sleep 3
+            done
+            exit 1
+          fi
+      - name: Resumen de cobertura
+        run: cat v2/historico/resumen.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Validar cobertura y ejecutar motor V2 si procede
+        id: test_history
+        working-directory: v2
+        run: |
+          python3 - <<'PY'
+          import json, subprocess, sys
+          from pathlib import Path
+          s = json.loads(Path("historico/status.json").read_text())
+          if s["error"]:
+              sys.exit("Error de fuente; checkpoint conservado: " + s["error"])
+          if not s["ready_for_v2"]:
+              print("Cobertura insuficiente. Se conserva avance; no se ejecuta backtest.")
+          else:
+              subprocess.run([sys.executable, "backtest.py", "--csv", "historico/BTCMXN_1h.csv", "--end", s["latest_closed_end_utc"]], check=True)
+          PY
+          if test -f resultados_v2/resumen.md; then
+            cat resultados_v2/resumen.md >> "$GITHUB_STEP_SUMMARY"
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Publicar resultados V2
+        if: steps.test_history.outputs.ready == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: resultados-v2-con-historico-bitso
+          path: v2/resultados_v2/
+          retention-days: 7
