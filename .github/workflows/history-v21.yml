@@ -71,12 +71,28 @@ jobs:
           import json, subprocess, sys
           from pathlib import Path
           s = json.loads(Path("historico/status.json").read_text())
-          if s["error"]:
-              sys.exit("Error de fuente; checkpoint conservado: " + s["error"])
-          if not s["ready_for_v2"]:
-              print("Cobertura insuficiente. Se conserva avance; no se ejecuta backtest.")
+          import datetime
+          close = s.get("latest_closed_end_utc")
+          recent = bool(close and close == s.get("as_of_utc"))
+          if recent:
+              age = (datetime.datetime.now(datetime.timezone.utc) - datetime.datetime.fromisoformat(close)).total_seconds()
+              recent = 0 <= age <= 7200
+          missing = s.get("missing_hours_utc", [])
+          partial = (recent and s.get("source") == "https://bitso.com/api/v3/ohlc"
+                     and s.get("required_hours") == 8960 and 0 < len(missing) <= 24
+                     and s.get("closed_candles", 0) == 8960-len(missing)
+                     and str(s.get("error","")).startswith("OHLC: ")
+                     and "horas faltantes" in str(s.get("error","")))
+          if recent and s["ready_for_v2"] and not s["error"]:
+              flags = []
+          elif partial:
+              flags = ["--allow-gaps"]
           else:
-              subprocess.run([sys.executable, "backtest.py", "--csv", "historico/BTCMXN_1h.csv", "--end", s["latest_closed_end_utc"]], check=True)
+              print("Cobertura o actualidad insuficientes; no se ejecuta backtest.")
+              if s["error"]:
+                  sys.exit("Error de fuente; checkpoint conservado: " + s["error"])
+              sys.exit(0)
+          subprocess.run([sys.executable, "backtest.py", "--csv", "historico/BTCMXN_1h.csv", "--end", close, *flags], check=True)
           PY
           if test -f resultados_v2/resumen.md; then
             cat resultados_v2/resumen.md >> "$GITHUB_STEP_SUMMARY"
