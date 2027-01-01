@@ -11,5 +11,5 @@
   "ready_for_v2": false,
   "history_exhausted": false,
   "tail_exhausted": false,
-  "error": "ValueError: OHLC: cobertura incompleta (499/500 horas)"
+  "error": "ValueError: OHLC: hueco confirmado por segunda consulta: 2026-12-08T10:00:00+00:00"
 }
