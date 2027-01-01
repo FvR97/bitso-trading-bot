@@ -6,7 +6,7 @@
 - Primera vela UTC: 2025-12-24T12:00:00+00:00
 - Último cierre UTC: 2027-01-01T20:00:00+00:00
 - Horas consecutivas recientes: 585/8960
-- Páginas consultadas: 18
+- Páginas consultadas: 3
 - Listo para V2: NO; faltan datos recientes y consecutivos
 - Límite de histórico detectado: False
 - Error de colección: OHLC: 2 horas faltantes; primera 2026-12-08T10:00:00+00:00; HTTP Error 401: Unauthorized

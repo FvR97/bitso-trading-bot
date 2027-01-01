@@ -2,7 +2,7 @@
   "source": "https://bitso.com/api/v3/ohlc",
   "market": "btc_mxn",
   "as_of_utc": "2027-01-01T20:00:00+00:00",
-  "pages_requested": 18,
+  "pages_requested": 3,
   "closed_candles": 8958,
   "oldest_utc": "2025-12-24T12:00:00+00:00",
   "latest_closed_end_utc": "2027-01-01T20:00:00+00:00",
