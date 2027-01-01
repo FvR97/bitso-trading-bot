@@ -19,6 +19,25 @@ jobs:
       - name: Pruebas V2 y V2.1
         working-directory: v2
         run: python3 -m unittest -v
+      - name: Diagnostico de orden de la API publica
+        if: github.event_name == 'workflow_dispatch'
+        continue-on-error: true
+        working-directory: v2
+        run: |
+          python3 - <<'PY'
+          from collect_history import PublicTrades, parse_trade, iso
+          f = PublicTrades()
+          for marker in [None]:
+              p = [parse_trade(r) for r in f(marker)]
+              print('Pares recibidos:', len(p), 'IDs unicos:', len({x[0] for x in p}))
+              print('Primer y ultimo ID/hora:', [(x[0],iso(x[1])) for x in (p[0],p[-1])])
+              pairs = list(zip(p,p[1:]))
+              print('IDs crecientes:', sum(b[0]>=a[0] for a,b in pairs), 'Tiempos crecientes:', sum(b[1]>a[1] for a,b in pairs))
+              print('Muestra de inversiones:', [(a[0],iso(a[1]),b[0],iso(b[1])) for a,b in pairs if b[0]>=a[0] or b[1]>a[1]][:8])
+              q = [parse_trade(r) for r in f(p[-1][0])]
+              print('Pagina siguiente:', len(q), 'IDs repetidos:', len({x[0] for x in p}&{x[0] for x in q}))
+              if q: print('Inicio pagina siguiente:', q[0][0], iso(q[0][1]))
+          PY
       - name: Recuperar y actualizar velas públicas
         working-directory: v2
         run: python3 collect_history.py --pages 100
