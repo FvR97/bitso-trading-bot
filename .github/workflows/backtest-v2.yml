@@ -1,0 +1,29 @@
+name: Backtest BTC MXN V2
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: btc-v2-backtest
+  cancel-in-progress: false
+jobs:
+  backtest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: v2
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pruebas V2
+        run: python3 -m unittest -v
+      - name: Backtest OHLCV 365 dias
+        run: python3 backtest.py
+      - name: Publicar resumen
+        run: cat resultados_v2/resumen.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Descargar resultados
+        uses: actions/upload-artifact@v4
+        with:
+          name: resultados-backtest-v2
+          path: v2/resultados_v2/
+          retention-days: 7
