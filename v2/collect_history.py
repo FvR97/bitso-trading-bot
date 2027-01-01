@@ -16,6 +16,7 @@ URL = "https://api.bitso.com/v3/trades/"
 HOUR = 3600
 NEEDED = 365 * 24 + 200
 OHLC_URL = "https://bitso.com/api/v3/ohlc"
+ALT_URL = "https://min-api.cryptocompare.com/data/v2/histohour"
 
 
 def iso(t):
@@ -201,6 +202,9 @@ def write_outputs(state, root, upper, pages, error):
         "ready_for_v2": ready, "history_exhausted": state["history"]["exhausted"],
         "tail_exhausted": bool(state["tail"] and state["tail"]["exhausted"]),
         "error": error,
+        "supplemental_source": ALT_URL if state.get("supplemental") else None,
+        "supplemental_hours_utc": [iso(int(t)) for t in sorted(state.get("supplemental",[]),key=int)],
+        "missing_hours_utc": [iso(t) for t in range(upper-NEEDED*HOUR,upper,HOUR) if str(t) not in bars] if state["version"]==2 else [],
     }
     atomic(root / "status.json", json.dumps(status, indent=2) + "\n")
     report = ["# V2.1 — histórico BTC/MXN", "",
@@ -214,6 +218,7 @@ def write_outputs(state, root, upper, pages, error):
               f"- Listo para V2: {'SÍ' if ready else 'NO; faltan datos recientes y consecutivos'}",
               f"- Límite de histórico detectado: {status['history_exhausted']}",
               f"- Error de colección: {error or 'ninguno'}",
+              f"- Horas recuperadas de fuente complementaria (Bitso exacto): {len(status['supplemental_hours_utc'])}",
               "- Sin órdenes reales. No se inventan ni interpolan velas faltantes."]
     atomic(root / "resumen.md", "\n".join(report) + "\n")
     print("\n".join(report))
@@ -260,6 +265,8 @@ def parse_ohlc(payload, start, end, complete=True):
 class PublicOHLC:
     def __init__(self):
         self.last = None
+        self.recovered = set()
+        self.problem = {}
     def request(self,start,end):
         if self.last is not None:
             time.sleep(max(0,2.1-(time.monotonic()-self.last)))
@@ -276,18 +283,47 @@ class PublicOHLC:
             raise ValueError("OHLC: API no confirmó éxito")
         return parse_ohlc(obj["payload"],start,end,complete=False)
 
+    def alternative(self,t,anchors):
+        # Same exchange/pair only, conversion disabled; two native neighbors
+        # must match exactly before trusting the missing candle.
+        params = {"fsym":"BTC","tsym":"MXN","e":"Bitso","tryConversion":"false","limit":3,"toTs":t+HOUR}
+        req = urllib.request.Request(ALT_URL+"?"+urllib.parse.urlencode(params),headers={"Accept":"application/json","User-Agent":"BTCMXN-Paper-Research/2.2"})
+        with urllib.request.urlopen(req,timeout=20) as response:
+            obj = json.loads(response.read(1_000_001))
+        if obj.get("Response")!="Success":
+            raise ValueError("Fuente complementaria no disponible")
+        rows = {}
+        for r in obj["Data"]["Data"]:
+            if r.get("conversionType","direct") not in ("direct","force_direct"):
+                raise ValueError("Fuente complementaria usa conversión")
+            key=str(int(r["time"]))
+            vals=[Decimal(str(r[k])) for k in ("open","high","low","close","volumefrom")]
+            o,h,l,c,v=vals
+            if all(x.is_finite() for x in vals) and 0<l<=min(o,c)<=max(o,c)<=h and v>0:
+                rows[key]=vals
+        for neighbor in (t-HOUR,t+HOUR):
+            key=str(neighbor)
+            if key not in anchors or key not in rows or [Decimal(x) for x in anchors[key]]!=rows[key]:
+                raise ValueError("Fuente complementaria no coincide con ambas velas vecinas de Bitso")
+        key=str(t)
+        if key not in rows:
+            raise ValueError("Fuente complementaria no contiene la hora")
+        return [format(x,"f") for x in rows[key]]
+
     def __call__(self,start,end):
         result = self.request(start,end)
         missing = sorted(set(range(start,end,HOUR)) - {int(k) for k in result})
-        if len(missing)>10:
-            raise ValueError(f"OHLC: demasiadas horas faltantes ({len(missing)}); primera {iso(missing[0])}")
-        for t in missing:
-            # Overlap both neighbors to tolerate boundary inclusion differences.
-            retry = self.request(t-HOUR,t+HOUR)
-            key = str(t)
-            if key not in retry:
-                raise ValueError(f"OHLC: hueco confirmado por segunda consulta: {iso(t)}")
-            result[key] = retry[key]
+        for t in missing[:10]:
+            key=str(t)
+            try:
+                retry = self.request(t-HOUR,t+2*HOUR)
+                if key in retry:
+                    result[key] = retry[key]
+                else:
+                    result[key] = self.alternative(t,{**result,**retry})
+                    self.recovered.add(key)
+            except (OSError,ValueError,KeyError,TypeError,InvalidOperation) as exc:
+                self.problem[key]=str(exc)
         return result
 
 
@@ -307,6 +343,7 @@ def collect_ohlc(s,upper,fetch,pages=100):
     if upper-HOUR not in missing:
         missing.append(upper-HOUR)
     used = 0
+    gaps = []
     while missing and used < pages:
         end = missing[-1]+HOUR
         start = end-HOUR
@@ -321,11 +358,18 @@ def collect_ohlc(s,upper,fetch,pages=100):
                 if key in bars and [Decimal(x) for x in bars[key]] != [Decimal(x) for x in value]:
                     raise ValueError("OHLC: modificación de vela cerrada, requiere revisión")
             bars.update(verified)
+            gaps.extend(t for t in range(start,end,HOUR) if str(t) not in verified)
+            s["supplemental"] = sorted(set(s.get("supplemental",[])) | getattr(fetch,"recovered",set()),key=int)
         except (OSError,ValueError,KeyError,TypeError,InvalidOperation) as exc:
             return used, f"{type(exc).__name__}: {exc}"
     # Keep bounded history; never mix sources.
     s["bars"] = {k:v for k,v in bars.items() if lower<=int(k)<upper}
     s["tail_to"] = upper
+    s["supplemental"] = [k for k in s.get("supplemental",[]) if k in s["bars"]]
+    if gaps:
+        t=gaps[0]
+        reason=getattr(fetch,"problem",{}).get(str(t),"sin dato verificable")
+        return used,f"OHLC: {len(gaps)} horas faltantes; primera {iso(t)}; {reason}"
     return used,None
 
 
