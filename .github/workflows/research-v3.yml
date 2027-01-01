@@ -1,0 +1,33 @@
+name: BTC MXN V3 investigacion
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '42 14 * * *'
+permissions:
+  contents: read
+concurrency:
+  group: bitso-v3-research
+  cancel-in-progress: false
+jobs:
+  research:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Pruebas independientes V3
+        working-directory: v2
+        run: python3 backtest_v3.py --self-test
+      - name: Evaluar historico congelado y datos prospectivos
+        working-directory: v2
+        run: |
+          git show 412a4ded628ae8bf400b5f49ecb9cf9961fd3c0f:v2/historico/BTCMXN_1h.csv > /tmp/bitso-v3-research.csv
+          python3 backtest_v3.py --research /tmp/bitso-v3-research.csv --forward historico/BTCMXN_1h.csv
+          cat resultados_v3/resumen.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: resultados-v3-investigacion
+          path: v2/resultados_v3/
+          retention-days: 7
