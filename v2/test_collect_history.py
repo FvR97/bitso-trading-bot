@@ -19,6 +19,23 @@ class TestCollector(unittest.TestCase):
         consume(s,bars,[trade(3,HOUR+20,80),trade(2,HOUR-1,70)])
         self.assertTrue(s["done"])
         self.assertEqual(bars[str(HOUR)],["80","90","80","90","0.20"])
+    def test_tied_ids_sorted_without_double_count(self):
+        s,bars=scan(3*HOUR,HOUR),{}
+        consume(s,bars,[trade(9,3*HOUR,100),trade(7,2*HOUR+10,90),trade(8,2*HOUR+10,110),trade(6,HOUR+2,80)])
+        self.assertEqual(bars[str(2*HOUR)],["90","110","90","110","0.20"])
+    def test_full_page_boundary_is_retrieved_next(self):
+        s,bars=scan(3*HOUR,HOUR),{}
+        rows=[trade(200,3*HOUR,100)]+[trade(i,2*HOUR+100+i,100) for i in range(199,102,-1)]
+        rows += [trade(101,2*HOUR+1,90),trade(102,2*HOUR+1,110)]
+        self.assertEqual(len(rows),100)
+        consume(s,bars,rows)
+        self.assertEqual(s["marker"],103)
+        consume(s,bars,[trade(101,2*HOUR+1,90),trade(102,2*HOUR+1,110),trade(100,HOUR+2,80)])
+        self.assertEqual(bars[str(2*HOUR)],["90","110","90","100","9.90"])
+    def test_duplicate_id_rejected(self):
+        s,bars=scan(3*HOUR,HOUR),{}
+        with self.assertRaises(ValueError):
+            consume(s,bars,[trade(9,3*HOUR,100),trade(9,3*HOUR,100)])
     def test_gap_not_filled(self):
         s,bars=scan(4*HOUR,HOUR),{}
         consume(s,bars,[trade(5,4*HOUR,100),trade(4,3*HOUR+1,100),trade(3,HOUR+1,100),trade(2,HOUR-1,100)])
