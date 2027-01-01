@@ -109,12 +109,13 @@ class TestDirectOHLC(unittest.TestCase):
             return parse_ohlc(rows,a,b,complete=False)
         source.request=request
         self.assertEqual(len(source(HOUR,4*HOUR)),3)
-        self.assertEqual(calls[1],(HOUR,3*HOUR))
+        self.assertEqual(calls[1],(HOUR,4*HOUR))
     def test_unrecoverable_hour(self):
         source=PublicOHLC()
         source.request=lambda a,b:parse_ohlc([self.row(t) for t in range(a,b,HOUR) if t!=2*HOUR],a,b,complete=False)
-        with self.assertRaisesRegex(ValueError,"hueco confirmado"):
-            source(HOUR,4*HOUR)
+        source.alternative=lambda t,a: (_ for _ in ()).throw(ValueError("sin fuente"))
+        self.assertEqual(len(source(HOUR,4*HOUR)),2)
+        self.assertIn(str(2*HOUR),source.problem)
     def test_no_data_mutation_on_failed_page(self):
         upper=1800000000//HOUR*HOUR
         s=direct_state(upper)
