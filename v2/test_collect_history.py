@@ -3,7 +3,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
-from collect_history import scan, consume, collect, initial, write_outputs, iso, HOUR, parse_ohlc, direct_state, collect_ohlc, NEEDED, OHLC_URL
+from collect_history import scan, consume, collect, initial, write_outputs, iso, HOUR, parse_ohlc, direct_state, collect_ohlc, NEEDED, OHLC_URL, PublicOHLC
 from backtest import read_csv
 
 def trade(tid, seconds, price, amount="0.10", book="btc_mxn"):
@@ -100,6 +100,21 @@ class TestDirectOHLC(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             self.assertTrue(write_outputs(s,Path(d),upper,19,None))
             self.assertEqual(json.loads((Path(d)/"status.json").read_text())["source"],OHLC_URL)
+    def test_missing_hour_retry(self):
+        source=PublicOHLC()
+        calls=[]
+        def request(a,b):
+            calls.append((a,b))
+            rows=[self.row(t) for t in range(a,b,HOUR) if len(calls)>1 or t!=2*HOUR]
+            return parse_ohlc(rows,a,b,complete=False)
+        source.request=request
+        self.assertEqual(len(source(HOUR,4*HOUR)),3)
+        self.assertEqual(calls[1],(HOUR,3*HOUR))
+    def test_unrecoverable_hour(self):
+        source=PublicOHLC()
+        source.request=lambda a,b:parse_ohlc([self.row(t) for t in range(a,b,HOUR) if t!=2*HOUR],a,b,complete=False)
+        with self.assertRaisesRegex(ValueError,"hueco confirmado"):
+            source(HOUR,4*HOUR)
     def test_no_data_mutation_on_failed_page(self):
         upper=1800000000//HOUR*HOUR
         s=direct_state(upper)
