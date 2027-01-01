@@ -75,6 +75,19 @@ def consume(s, bars, page):
             raise ValueError("Paginación sin avance")
         s["exhausted"] = True
         return
+    # Bitso orders timestamps descending, but IDs can be shuffled within a second.
+    # Never consume the boundary timestamp of a full page: fetch the complete
+    # group on the following request rather than risk skipping tied trades.
+    if len({r[0] for r in parsed}) != len(parsed):
+        raise ValueError("ID duplicado dentro de página")
+    if any(b[1] > a[1] for a, b in zip(parsed, parsed[1:])):
+        raise ValueError("Paginación fuera de orden temporal")
+    parsed.sort(key=lambda r: (r[1], r[0]), reverse=True)
+    if len(page) == 100:
+        oldest = parsed[-1][1]
+        parsed = [r for r in parsed if r[1] > oldest]
+        if not parsed:
+            raise ValueError("Página completa de un solo instante; no es posible paginar sin perder operaciones")
     prev_id, prev_ts = s["marker"], s["last_ts"]
     for tid, ts, price, amount in parsed:
         if prev_id is not None and (tid >= prev_id or ts > prev_ts):
@@ -171,13 +184,13 @@ def write_outputs(state, root, upper, pages, error):
     bars = state["bars"]
     for t in sorted(map(int, bars)):
         writer.writerow([t, "BTC/MXN", *bars[str(t)]])
-    atomic(root / "BTCMXN_1h.csv", output.getvalue())
     # Only the latest contiguous window, ending at a recent closed hour, can feed V2.
     end = max(map(int, bars), default=0) + HOUR if bars else 0
     count = 0
     while str(end - (count + 1) * HOUR) in bars:
         count += 1
     ready = bool(end and 0 <= upper - end <= HOUR and count >= NEEDED and not error)
+    atomic(root / "BTCMXN_1h.csv", output.getvalue())
     status = {
         "source": URL, "market": BOOK, "as_of_utc": iso(upper),
         "pages_requested": pages, "closed_candles": len(bars),
