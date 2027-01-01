@@ -1,6 +1,6 @@
 import unittest
 from datetime import datetime,timezone
-from backtest import Bar, read_csv, window, run, evaluate, INITIAL
+from backtest import Bar, read_csv, window, run, evaluate, INITIAL, signals, entry_mask, coverage
 
 def series(n=300,price=100):
     return [Bar(i*3600,price,price*1.005,price*.995,price,10) for i in range(n)]
@@ -53,4 +53,34 @@ class TestV2(unittest.TestCase):
         x=run(b,sig,0,len(b),friction=0)
         self.assertGreaterEqual(x['net_mxn'],-100)
         self.assertTrue(all(t['cost']<=100 for t in x['trade_log']))
+    def test_tolerates_only_small_internal_gaps(self):
+        b=series(200+120*24)
+        end=datetime.fromtimestamp(len(b)*3600,timezone.utc)
+        g=b[:1000]+b[1001:]
+        with self.assertRaises(ValueError): window(g,end,120)
+        self.assertEqual(len(window(g,end,120,True)[0]),len(b)-1)
+        with self.assertRaises(ValueError): window(b[:1000]+b[1025:],end,120,True)
+        with self.assertRaises(ValueError): window(b[:-1],end,120,True)
+
+    def test_signal_reset_and_entry_mask(self):
+        b=series(1200)
+        g=b[:500]+b[501:]
+        m=entry_mask(g)
+        self.assertTrue(m[331]); self.assertFalse(m[332])
+        self.assertFalse(m[499]); self.assertFalse(m[500])
+        self.assertFalse(m[700]); self.assertTrue(m[701])
+        s=signals(g)
+        self.assertTrue(all(not any(v[500:700]) for v in s.values()))
+        self.assertEqual(coverage(g,200)["missing_hours_utc"],["1970-01-21T20:00:00+00:00"])
+
+    def test_no_position_spans_missing_hour(self):
+        b=series(1200)
+        g=b[:500]+b[501:]
+        sig=[True]*len(g)
+        x=run(g,sig,0,len(g),friction=0)
+        self.assertGreater(x["trades"],0)
+        gap="1970-01-21T20:00:00+00:00"
+        self.assertFalse(any(t["entry_utc"]<gap<t["exit_utc"] for t in x["trade_log"]))
+        self.assertTrue(all(t["cost"]<=100 for t in x["trade_log"]))
+
 if __name__=="__main__": unittest.main()
