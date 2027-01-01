@@ -1,15 +1,15 @@
 {
-  "source": "https://api.bitso.com/v3/trades/",
+  "source": "https://bitso.com/api/v3/ohlc",
   "market": "btc_mxn",
   "as_of_utc": "2027-01-01T20:00:00+00:00",
-  "pages_requested": 6,
-  "closed_candles": 5,
-  "oldest_utc": "2027-01-01T15:00:00+00:00",
+  "pages_requested": 2,
+  "closed_candles": 500,
+  "oldest_utc": "2026-12-12T00:00:00+00:00",
   "latest_closed_end_utc": "2027-01-01T20:00:00+00:00",
-  "contiguous_latest_hours": 5,
+  "contiguous_latest_hours": 500,
   "required_hours": 8960,
   "ready_for_v2": false,
   "history_exhausted": false,
   "tail_exhausted": false,
-  "error": "ValueError: Paginaci\u00f3n fuera de orden o repetida"
+  "error": "ValueError: OHLC: cobertura incompleta (499/500 horas)"
 }
