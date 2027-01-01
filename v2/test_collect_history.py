@@ -3,7 +3,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
-from collect_history import scan, consume, collect, initial, write_outputs, iso, HOUR
+from collect_history import scan, consume, collect, initial, write_outputs, iso, HOUR, parse_ohlc, direct_state, collect_ohlc, NEEDED, OHLC_URL
 from backtest import read_csv
 
 def trade(tid, seconds, price, amount="0.10", book="btc_mxn"):
@@ -78,5 +78,33 @@ class TestCollector(unittest.TestCase):
         def error(m): raise OSError("offline")
         n,e=collect(x,3*HOUR,1,error)
         self.assertEqual(n,1);self.assertIn("offline",e);self.assertIsNone(x["history"]["marker"])
+
+class TestDirectOHLC(unittest.TestCase):
+    def row(self,t):
+        return dict(bucket_start_time=iso(t),first_rate="100",max_rate="110",min_rate="90",last_rate="105",volume="1.5")
+    def test_sorted_native_bars(self):
+        bars=parse_ohlc([self.row(2*HOUR),self.row(HOUR),self.row(3*HOUR)],HOUR,3*HOUR)
+        self.assertEqual(set(bars),{str(HOUR),str(2*HOUR)})
+    def test_missing_duplicate_invalid(self):
+        for rows in ([self.row(HOUR)],[self.row(HOUR),self.row(HOUR)],[dict(self.row(HOUR),volume="0"),self.row(2*HOUR)]):
+            with self.assertRaises(ValueError):
+                parse_ohlc(rows,HOUR,3*HOUR)
+    def test_backfill_and_resume(self):
+        upper=1800000000//HOUR*HOUR
+        s=direct_state(upper)
+        def fetch(a,b): return parse_ohlc([self.row(t) for t in range(a,b,HOUR)],a,b)
+        self.assertEqual(collect_ohlc(s,upper,fetch,1),(1,None))
+        self.assertEqual(len(s["bars"]),500)
+        self.assertEqual(collect_ohlc(s,upper,fetch,100)[1],None)
+        self.assertEqual(len(s["bars"]),NEEDED)
+        with tempfile.TemporaryDirectory() as d:
+            self.assertTrue(write_outputs(s,Path(d),upper,19,None))
+            self.assertEqual(json.loads((Path(d)/"status.json").read_text())["source"],OHLC_URL)
+    def test_no_data_mutation_on_failed_page(self):
+        upper=1800000000//HOUR*HOUR
+        s=direct_state(upper)
+        def fail(a,b): raise OSError("network")
+        self.assertIn("network",collect_ohlc(s,upper,fail)[1])
+        self.assertFalse(s["bars"])
 
 if __name__=="__main__": unittest.main()
