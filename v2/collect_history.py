@@ -15,6 +15,7 @@ BOOK = "btc_mxn"
 URL = "https://api.bitso.com/v3/trades/"
 HOUR = 3600
 NEEDED = 365 * 24 + 200
+OHLC_URL = "https://bitso.com/api/v3/ohlc"
 
 
 def iso(t):
@@ -192,7 +193,7 @@ def write_outputs(state, root, upper, pages, error):
     ready = bool(end and 0 <= upper - end <= HOUR and count >= NEEDED and not error)
     atomic(root / "BTCMXN_1h.csv", output.getvalue())
     status = {
-        "source": URL, "market": BOOK, "as_of_utc": iso(upper),
+        "source": state["source"], "market": BOOK, "as_of_utc": iso(upper),
         "pages_requested": pages, "closed_candles": len(bars),
         "oldest_utc": iso(min(map(int, bars))) if bars else None,
         "latest_closed_end_utc": iso(end) if end else None,
@@ -203,7 +204,7 @@ def write_outputs(state, root, upper, pages, error):
     }
     atomic(root / "status.json", json.dumps(status, indent=2) + "\n")
     report = ["# V2.1 — histórico BTC/MXN", "",
-              f"- Fuente: {URL} (operaciones públicas, sin autenticación)",
+              f"- Fuente: {state['source']} (datos públicos, sin autenticación)",
               f"- Corte UTC: {status['as_of_utc']}",
               f"- Velas cerradas guardadas: {len(bars)}",
               f"- Primera vela UTC: {status['oldest_utc']}",
@@ -219,6 +220,101 @@ def write_outputs(state, root, upper, pages, error):
     return ready
 
 
+def parse_ohlc(payload, start, end):
+    """Validate native candles for UTC [start,end); never fill missing hours."""
+    if not isinstance(payload, list):
+        raise ValueError("OHLC: payload no es una lista")
+    result = {}
+    for row in payload:
+        if row.get("book", BOOK) != BOOK:
+            raise ValueError("OHLC: mercado inesperado")
+        t = row["bucket_start_time"]
+        if isinstance(t, str) and not t.isdigit():
+            dt = datetime.fromisoformat(t.replace("Z", "+00:00"))
+            if dt.tzinfo is None:
+                raise ValueError("OHLC: timestamp sin zona")
+            t = dt.timestamp()
+        else:
+            t = int(t)
+            if t >= 10**12:
+                t = t / 1000
+        if t % HOUR or not start <= t <= end:
+            raise ValueError("OHLC: hora fuera del intervalo o no alineada")
+        if t == end:
+            continue  # Some servers include the requested end.
+        key = str(int(t))
+        values = [Decimal(str(row[k])) for k in
+                  ("first_rate", "max_rate", "min_rate", "last_rate", "volume")]
+        o, h, l, c, v = values
+        if not all(x.is_finite() for x in values) or not (0 < l <= min(o,c) <= max(o,c) <= h and v > 0):
+            raise ValueError("OHLC: precios o volumen incoherentes")
+        if key in result:
+            raise ValueError("OHLC: timestamp duplicado")
+        result[key] = [format(x, "f") for x in values]
+    expected = {str(t) for t in range(start,end,HOUR)}
+    if set(result) != expected:
+        raise ValueError(f"OHLC: cobertura incompleta ({len(result)}/{len(expected)} horas)")
+    return result
+
+
+class PublicOHLC:
+    def __init__(self):
+        self.last = None
+    def __call__(self,start,end):
+        if self.last is not None:
+            time.sleep(max(0,2.1-(time.monotonic()-self.last)))
+        url = OHLC_URL + "?" + urllib.parse.urlencode({
+            "book":BOOK, "time_bucket":HOUR, "start":start*1000, "end":end*1000})
+        req = urllib.request.Request(url, headers={"User-Agent":"BTCMXN-Paper-Research/2.2","Accept":"application/json"})
+        self.last = time.monotonic()
+        with urllib.request.urlopen(req,timeout=30) as response:
+            raw = response.read(5_000_001)
+        if len(raw)>5_000_000:
+            raise ValueError("OHLC: respuesta demasiado grande")
+        obj = json.loads(raw)
+        if obj.get("success") is not True:
+            raise ValueError("OHLC: API no confirmó éxito")
+        return parse_ohlc(obj["payload"],start,end)
+
+
+def direct_state(upper):
+    s = initial(upper)
+    s.update(version=2, source=OHLC_URL)
+    return s
+
+
+def collect_ohlc(s,upper,fetch,pages=100):
+    """Backfill in bounded chunks, newest first; only verified closed hours."""
+    lower = upper - NEEDED*HOUR
+    bars = s["bars"]
+    # Refresh the latest closed hour each run, ensuring source is still available.
+    # Older verified hours are immutable unless explicitly reimported.
+    missing = [t for t in range(lower,upper,HOUR) if str(t) not in bars]
+    if upper-HOUR not in missing:
+        missing.append(upper-HOUR)
+    used = 0
+    while missing and used < pages:
+        end = missing[-1]+HOUR
+        start = end-HOUR
+        while len(missing)>1 and missing[-2]==start-HOUR and end-start<500*HOUR:
+            missing.pop()
+            start-=HOUR
+        missing.pop()
+        try:
+            used+=1
+            verified = fetch(start,end)
+            for key,value in verified.items():
+                if key in bars and [Decimal(x) for x in bars[key]] != [Decimal(x) for x in value]:
+                    raise ValueError("OHLC: modificación de vela cerrada, requiere revisión")
+            bars.update(verified)
+        except (OSError,ValueError,KeyError,TypeError,InvalidOperation) as exc:
+            return used, f"{type(exc).__name__}: {exc}"
+    # Keep bounded history; never mix sources.
+    s["bars"] = {k:v for k,v in bars.items() if lower<=int(k)<upper}
+    s["tail_to"] = upper
+    return used,None
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--root", type=Path, default=Path("historico"))
@@ -230,10 +326,16 @@ def main():
     upper = int((time.time() - 300) // HOUR) * HOUR
     cp = a.root / "state.json"
     state = json.loads(cp.read_text()) if cp.exists() else initial(upper)
-    if state["version"] != 1 or state["market"] != BOOK or state["source"] != URL:
+    if state["market"] != BOOK or state["version"] not in (1,2):
         raise ValueError("Checkpoint incompatible")
-    pages, error = collect(state, upper, a.pages, PublicTrades())
-    write_outputs(state, a.root, upper, pages, error)
+    if state["version"] == 2 and state["source"] != OHLC_URL:
+        raise ValueError("Fuente de checkpoint incompatible")
+    direct = state if state["version"] == 2 else direct_state(upper)
+    pages,error = collect_ohlc(direct,upper,PublicOHLC(),a.pages)
+    # Keep the old checkpoint only if the new source provided no verified data.
+    if direct["bars"]:
+        state=direct
+    write_outputs(state,a.root,upper,pages,error)
 
 
 if __name__ == "__main__":
