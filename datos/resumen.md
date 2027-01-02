@@ -1,7 +1,7 @@
 # BTC/MXN — SIMULACIÓN (no dinero real)
 
-- Fecha de cotización UTC: 2027-01-02T03:10:29+00:00
-- Último BTC: MXN 946,800.00
+- Fecha de cotización UTC: 2027-01-02T04:07:57+00:00
+- Último BTC: MXN 945,690.00
 - Efectivo virtual: MXN 200.00
 - BTC virtual (valor neto de salida): MXN 0.00
 - Patrimonio estimado: MXN 200.00
@@ -10,6 +10,6 @@
 - Comisiones virtuales acumuladas: MXN 0.00
 - Estado: Calentamiento: falta historial propio de 24 h
 - Prueba terminada: No
-- Muestras: 34; órdenes simuladas: 0
+- Muestras: 35; órdenes simuladas: 0
 
 Fuente: API pública de Bitso. Evaluación discreta; sin garantía de ejecución o rendimiento.
