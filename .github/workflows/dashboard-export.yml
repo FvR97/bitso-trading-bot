@@ -1,0 +1,64 @@
+name: BTC Lab dashboard export
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '10 15 * * *'
+permissions:
+  contents: write
+concurrency:
+  group: btc-dashboard-export
+  cancel-in-progress: false
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Reproducir resultados de simulacion
+        working-directory: v2
+        run: |
+          git show 412a4ded628ae8bf400b5f49ecb9cf9961fd3c0f:v2/historico/BTCMXN_1h.csv > /tmp/bitso-dashboard.csv
+          python3 backtest.py --csv /tmp/bitso-dashboard.csv --end 2027-01-01T20:00:00Z --allow-gaps
+          python3 backtest_v3.py --research /tmp/bitso-dashboard.csv --forward historico/BTCMXN_1h.csv
+          python3 research_v4.py --self-test
+          python3 research_v4.py --research /tmp/bitso-dashboard.csv --forward historico/BTCMXN_1h.csv
+      - name: Exportar solo resultados publicos simulados
+        working-directory: v2
+        run: |
+          python3 - <<'PY'
+          import json, csv, datetime
+          from pathlib import Path
+          result = {}
+          for v in (2, 3, 4):
+              x = json.loads(Path(f'resultados_v{v}/resultados.json').read_text())
+              if v == 2:
+                  for row in x['results']:
+                      for k in ('train', 'validation', 'stress'):
+                          row[k].pop('curve', None)
+              result[f'v{v}'] = x
+          with Path('resultados_v4/descartadas.csv').open() as f:
+              result['discards'] = sum(1 for _ in csv.reader(f)) - 1
+          result['generated_utc'] = datetime.datetime.now(datetime.timezone.utc).isoformat()
+          result['source'] = 'GitHub Actions: V2 congelado, V3/V4 congelados y observacion prospectiva; sin ordenes reales.'
+          out = Path('../dashboard')
+          out.mkdir(exist_ok=True)
+          (out/'results.json').write_text(json.dumps(result, ensure_ascii=False, separators=(',', ':'), allow_nan=False))
+          print('Reglas V4:', len(result['v4']['rows']), 'descartes:', result['discards'])
+          PY
+      - name: Guardar reporte versionado
+        run: |
+          git config user.name 'paper-bot'
+          git config user.email 'paper-bot@users.noreply.github.com'
+          git add -f dashboard/results.json
+          if ! git diff --cached --quiet; then
+            git commit -m 'Actualiza resultados BTC Lab dashboard'
+            for attempt in 1 2 3; do
+              if git pull --rebase origin main && git push origin HEAD:main; then exit 0; fi
+              if test -d .git/rebase-merge || test -d .git/rebase-apply; then git rebase --abort; exit 1; fi
+              sleep 3
+            done
+            exit 1
+          fi
