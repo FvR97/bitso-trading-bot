@@ -1,11 +1,11 @@
 # V2.1 — histórico BTC/MXN
 
 - Fuente: https://bitso.com/api/v3/ohlc (datos públicos, sin autenticación)
-- Corte UTC: 2027-01-02T09:00:00+00:00
+- Corte UTC: 2027-01-02T10:00:00+00:00
 - Velas cerradas guardadas: 8958
-- Primera vela UTC: 2025-12-25T01:00:00+00:00
-- Último cierre UTC: 2027-01-02T09:00:00+00:00
-- Horas consecutivas recientes: 598/8960
+- Primera vela UTC: 2025-12-25T02:00:00+00:00
+- Último cierre UTC: 2027-01-02T10:00:00+00:00
+- Horas consecutivas recientes: 599/8960
 - Páginas consultadas: 3
 - Listo para V2: NO; faltan datos recientes y consecutivos
 - Límite de histórico detectado: False
