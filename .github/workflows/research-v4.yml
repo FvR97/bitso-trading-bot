@@ -1,0 +1,31 @@
+name: BTC MXN V4 investigacion
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '52 14 * * *'
+permissions:
+  contents: read
+jobs:
+  research:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: v2
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Pruebas V4
+        run: python3 research_v4.py --self-test
+      - name: Investigacion congelada y observacion prospectiva
+        run: |
+          git show 412a4ded628ae8bf400b5f49ecb9cf9961fd3c0f:v2/historico/BTCMXN_1h.csv > /tmp/bitso-v4-research.csv
+          python3 research_v4.py --research /tmp/bitso-v4-research.csv --forward historico/BTCMXN_1h.csv
+          cat resultados_v4/resumen.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: resultados-v4-investigacion
+          path: v2/resultados_v4/
+          retention-days: 7
